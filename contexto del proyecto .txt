@@ -1,0 +1,93 @@
+## Descripción del Proyecto
+
+Implementación de un Data Warehouse en SQL Server siguiendo arquitectura
+Medallion (bronze → silver → gold), sobre un caso hipotético de una empresa
+con ingesta de datos desde sistemas ERP y CRM (archivos CSV). El destino final
+es consumo en Power BI a partir de la capa gold.
+
+Este archivo documenta el **método de trabajo** y la **estructura del
+repositorio**, para que cualquiera que lo clone entienda cómo está organizado
+y cómo reproducir el pipeline completo. Para el resumen general del proyecto
+(objetivo, alcance, autor) ver el [README](README.md).
+
+---
+
+## Estructura del repositorio
+
+```
+script/
+├── init.database.sql          Crea la base 'DataWarehouse' y los 3 esquemas
+├── 1-bronze/
+│   ├── ddl_bronze.sql          Crea las tablas bronze (raw)
+│   └── proc_load_bronze.sql    Stored procedure bronze.load_bronze (BULK INSERT desde /files)
+├── 2-silver/
+│   ├── 00-instrucciones_silver.drawio   Diagrama de relaciones entre tablas silver
+│   ├── 1..6-inv_*.sql          Consultas exploratorias (investigación previa por tabla)
+│   ├── 7-ddl_silver.sql        Crea las tablas silver (limpias)
+│   ├── 8.proc_load_silver.sql  Stored procedure silver.load_silver
+│   └── 9.exec.sql              Ejecución manual del proc (EXEC silver.load_silver)
+└── 3-gold/
+    ├── 00-instrucciones_gold.drawio     Diagrama de relaciones entre tablas gold
+    ├── 1..3-inv_gold_*.sql     Consultas exploratorias por vista gold
+    └── ddl_gold.sql            Crea las vistas gold (dim_customers, dim_products, fact_sales)
+
+files/
+├── source_crm/                 CSV origen CRM (clientes, productos, ventas)
+└── source_erp/                 CSV origen ERP (clientes, ubicación, categorías)
+
+orquestador_dwh.ipynb           Notebook para re-ejecutar EXEC bronze/silver desde Python
+proyecto.pbix                   Reporte Power BI conectado a la capa gold
+```
+
+---
+
+## Flujo de trabajo por capa
+
+**Bronze:** Creación de tablas e inserción de datos crudos, sin transformación.
+
+**Silver:** Antes de crear cualquier tabla o vista definitiva, primero investigo
+manualmente con consultas exploratorias (prefijo `inv_`) para entender los
+datos: qué limpiar, qué normalizar, cómo se relacionan las tablas entre sí
+(apoyado en un diagrama drawio de esta capa). Solo después de esa investigación
+paso a la creación formal, el stored procedure, y su ejecución (exec).
+Orden siempre: `inv_` → creación (ddl) → stored procedure → exec.
+
+**Gold:** Es la capa de unión final entre las tablas de silver, ya limpias y
+relacionadas. Ya existe el DDL de gold y las vistas están creadas. Sigo el
+mismo principio que en silver: cada vista de gold debe tener su propia
+investigación exploratoria previa (`inv_`) que demuestre y documente cómo se
+llegó a esa vista a partir de las tablas de silver — qué joins, qué filtros,
+qué decisiones de negocio la sustentan.
+
+### Regla de consistencia
+Toda tabla o vista nueva en silver o gold debe tener su `inv_` correspondiente
+antes (o junto) a su creación formal. No se crean objetos "a ciegas" sin el
+paso exploratorio documentado.
+
+---
+
+## Cómo reproducir el pipeline completo
+
+**Requisitos:**
+- SQL Server (local o instancia accesible) + SQL Server Management Studio.
+- ODBC Driver 17 o 18 for SQL Server (necesario solo para el notebook orquestador).
+- Python 3.x con el paquete `pyodbc` (`pip install pyodbc`), si se va a usar el notebook.
+
+**Primera vez (setup completo, en SSMS o cliente T-SQL):**
+1. Ejecutar `script/init.database.sql` → crea la base `DataWarehouse` y los esquemas.
+2. Capa bronze: `1-bronze/ddl_bronze.sql` → `1-bronze/proc_load_bronze.sql` → `EXEC bronze.load_bronze;`
+3. Capa silver: `2-silver/7-ddl_silver.sql` → `2-silver/8.proc_load_silver.sql` → `EXEC silver.load_silver;`
+4. Capa gold: `3-gold/ddl_gold.sql` (crea las vistas finales).
+
+**Re-ejecuciones posteriores (recarga de datos):**
+Una vez que las tablas y procedimientos ya existen, alcanza con volver a correr
+las cargas. Para eso está `orquestador_dwh.ipynb`: un notebook que ejecuta
+`EXEC bronze.load_bronze` y `EXEC silver.load_silver` en orden, mostrando en
+cada celda los mensajes (`PRINT`) que emite SQL Server. Antes de correrlo, hay
+que ajustar la variable `SERVER` en la primera celda de código con el nombre
+de tu propia instancia de SQL Server (ej. `localhost`, `localhost\SQLEXPRESS`).
+
+Gold no aparece en el notebook porque no tiene `EXEC`: son vistas que se
+consultan directamente y se recalculan solas al leer de silver.
+
+---

@@ -1,0 +1,12 @@
+# Notas personales / lista de tareas, no forman parte del proyecto publicable
+.TXT
+
+# Backups temporales de draw.io
+.$*.drawio.bkp
+
+# Checkpoints de Jupyter
+.ipynb_checkpoints/
+
+# Python
+__pycache__/
+*.pyc
